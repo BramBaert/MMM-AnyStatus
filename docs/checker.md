@@ -182,7 +182,7 @@ per run at debug. No log file of its own: the service manager or Docker keeps lo
 pytest, ruff, and type hints checked by a type checker (pyright or mypy, whichever is lighter in CI). The scheduler
 and `show_after` take a clock and run without sleeping, so the rules above (`show_after` streaks, `since` from the
 start of a streak, restart continuity within/past `ttl`, a hanging thread not restarted) each have a test that runs
-in milliseconds. CI runs on Python 3.11 and 3.14.
+in milliseconds. CI runs on Python 3.11 and 3.15.
 
 ## Check types
 

@@ -41,7 +41,7 @@ otherwise only what needs attention, with the reason and how long it has been li
 `examples/hand-written/` has a hand-written results file and a tiny web server (Python 3.9+, standard library only):
 
 ```sh
-uv run --no-project --python 3.14 examples/hand-written/serve.py --demo
+uv run --no-project --python 3.15 examples/hand-written/serve.py --demo
 ```
 
 Point `checkerUrl` at `http://localhost:8099`. `--demo` shifts the times in the file on every request so that the

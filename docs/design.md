@@ -100,7 +100,7 @@ stuck check can never hide behind a last "OK".
   `wollomatic/socket-proxy` allowing exactly those paths**; see [checker.md, "Docker access"](checker.md#docker-access-and-what-it-can-read)
   (mounting the socket `:ro` is not read-only).
 - **Python 3.11 or newer** (decided 2026-11-11): 3.11 brings `tomllib` and is what Debian 12 / Raspberry Pi OS
-  ship. Developed on 3.14; CI tests both ends.
+  ship. Developed on 3.15; CI tests both ends.
 - **Installable with uv or pip**; PyPI later. A container image for those who run everything in Docker.
 
 ### From the first real deployment (2026-11-12, checker at `c7f411a`)

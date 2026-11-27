@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.14"]
+        python: ["3.11", "3.15"]
     env:
       # Every uv command uses the matrix Python; a --python flag on uv sync alone is undone by the next uv run,
       # which follows .python-version and rebuilds the venv.

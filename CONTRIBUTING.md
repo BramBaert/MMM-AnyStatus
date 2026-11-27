@@ -37,7 +37,7 @@ downloads Trivy's database into a volume, so `/vulns` says "No run yet." for a f
 demo server also listens on 8099, inside the network only.
 
 Without Docker for MagicMirror, run the demo server alone:
-`uv run --no-project --python 3.14 examples/hand-written/serve.py --demo`.
+`uv run --no-project --python 3.15 examples/hand-written/serve.py --demo`.
 
 ## Rules
 

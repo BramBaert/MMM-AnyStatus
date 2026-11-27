@@ -14,7 +14,7 @@ services:
 
   # The demo results server: times are shifted on every request (--demo) so that the display shows every level.
   demo:
-    image: python:3.14-alpine
+    image: python:3.15-alpine
     command: python /demo/serve.py --demo --host 0.0.0.0 --port 8099
     volumes:
       - ./examples/hand-written:/demo:ro
@@ -74,7 +74,7 @@ services:
   # are copied to /tmp so the checker's repo mount can stay read-only.
   #   docker compose -f compose.dev.yaml up -d checker
   checker:
-    image: ghcr.io/astral-sh/uv:0.13.7-python3.14-alpine
+    image: ghcr.io/astral-sh/uv:0.13.7-python3.15-alpine
     depends_on:
       mosquitto:
         condition: service_started
