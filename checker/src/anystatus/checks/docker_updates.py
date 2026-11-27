@@ -8,6 +8,8 @@ Per distinct image of a running container (see docs/checker.md):
 - *newer version*: the registry has a higher version tag of the same shape (same number of numeric parts, same
   `v` prefix and suffix, e.g. `-alpine`): any newer one by default, within the same major with `versions = "minor"`.
   A `skip` entry hides a version (and older ones) that was deliberately not taken, until its end date.
+- *LTS* (`lts = [...]`): for those images the newer version is the one the repository's `lts` tag points at, if it is
+  newer than ours: the digest of `lts` is looked up among the newer tags of our form, newest first (a few HEADs).
 
 An image built here is checked through its base image instead (named by its label, else guessed from the layers, see
 images.py): "myapp (base python:3.14-slim rebuilt, rebuild)". If there is no label and the base is no longer in the
@@ -44,12 +46,14 @@ from anystatus.checks.registry import (
     ImageRef,
     RegistryClient,
     RegistryError,
+    TagNotFound,
     parse_image,
 )
 from anystatus.model import CheckFailure, Reading
 from anystatus.table import Table
 
 MAX_NAMES = 5  # images named in the summary; the rest is counted
+MAX_LTS_HEADS = 10  # newer tags asked for their digest to find the one `lts` points at
 _VERSION_TAG = re.compile(r"^(v?)(\d+(?:\.\d+)*)(-.+)?$")
 
 
@@ -163,6 +167,8 @@ class _Verdict:
     base: str = ""  # an image built here: its base (`python:3.14-slim`), which is what was checked
     pinned: bool = False  # the running image (or its base) is pinned by digest: checked through its tag
     skips_used: frozenset[int] = field(default_factory=frozenset)  # the `skip` entries (by position) that hid a version
+    lts: bool = False  # "newer" is the version `lts` points at
+    lts_capped: bool = False  # the search for it stopped at MAX_LTS_HEADS tags
 
 
 @register
@@ -178,12 +184,14 @@ class DockerUpdates(Check):
         ignore: list[str],
         credentials: dict[str, str],
         skip: list[Skip] | None = None,
+        lts: list[str] | None = None,
     ) -> None:
         self.client = DockerClient(endpoint)
         self.versions = versions
         self.ignore = {i.lower() for i in ignore}
         self.credentials = credentials
         self.skip = skip or []
+        self.lts = {i.lower() for i in lts or []}
 
     @classmethod
     def from_config(cls, table: Table) -> DockerUpdates:
@@ -197,7 +205,10 @@ class DockerUpdates(Check):
         versions = table.choice("versions", ("major", "minor", "none"), "major")
         ignore = table.str_list("ignore") or []
         skip = read_skip(table)
-        return cls(endpoint, versions, ignore, registry_credentials(table), skip)
+        lts = table.str_list("lts") or []
+        for name in sorted({i.lower() for i in ignore} & {i.lower() for i in lts}):
+            table.error(f"'{name}' is in both 'ignore' and 'lts'")
+        return cls(endpoint, versions, ignore, registry_credentials(table), skip, lts)
 
     def run(self, timeout: float) -> Reading:
         deadline = time.monotonic() + timeout
@@ -220,17 +231,21 @@ class DockerUpdates(Check):
         no_base = [v for v in verdicts if v.state == "no base"]
         notes: list[str] = []
         updates = [v for v in considered if v.state in ("rebuilt", "newer")]
-        unknown = [v for v in considered if v.state == "unknown"]
+        no_lts = [v for v in considered if v.state == "unknown" and v.detail == "no lts tag"]
+        unknown = [v for v in considered if v.state == "unknown" and v not in no_lts]  # the registry did not answer
         if considered and len(unknown) == len(considered):
             raise CheckFailure("no registry answered")
         if pinned:
             notes.append(f"{pinned} pinned by digest without a tag, skipped")
         if no_base:
             notes.append(f"{_names(no_base)}: base image not found (pruned?)")
+        notes.extend(f"{v.name}: no lts tag" for v in sorted(no_lts, key=lambda v: v.name))
         if unknown:
             notes.append(f"{len(unknown)} unknown (registry did not answer): {_names(unknown)}")
         if any(v.truncated for v in considered):
             notes.append(f"tag list cut after {registry_api.MAX_TAG_PAGES} pages")
+        if any(v.lts_capped for v in considered):
+            notes.append(f"lts search cut after {MAX_LTS_HEADS} tags")
         used = frozenset().union(*(v.skips_used for v in verdicts))
         today = _today()
         for index, skip in enumerate(self.skip):
@@ -246,7 +261,7 @@ class DockerUpdates(Check):
             text = f"{count} image{'s' if count != 1 else ''}: {_names(updates)}"
             names = _names(updates)
         else:
-            current = len(considered) - len(unknown)
+            current = len(considered) - len(unknown) - len(no_lts)
             text = f"all {current} image{'s' if current != 1 else ''} up to date" if current else "no images to check"
             names = ""
         if notes:
@@ -292,7 +307,18 @@ class DockerUpdates(Check):
             newer: str | None = None
             truncated = False
             used: frozenset[int] = frozenset()
-            if self.versions != "none" and parse_version_tag(ref.tag) is not None:
+            capped = False
+            is_lts = bool(self.lts) and (is_ignored(self.lts, image, running_ref) or is_ignored(self.lts, image, ref))
+            if is_lts:
+                if parse_version_tag(ref.tag) is not None:
+                    try:
+                        lts_digest = registry.manifest_digest(ref, "lts")
+                    except TagNotFound:
+                        return _Verdict(label, "unknown", "no lts tag")
+                    if lts_digest != registry.manifest_digest(ref):
+                        tags, truncated = registry.list_tags(ref)
+                        newer, capped, used = self._lts_version(image, running_ref, ref, tags, lts_digest, registry)
+            elif self.versions != "none" and parse_version_tag(ref.tag) is not None:
                 tags, truncated = registry.list_tags(ref)
                 skips = self._skips_for(image, running_ref, ref)
                 newer = newest_version(ref.tag, tags, self.versions, max((self.skip[i].numbers for i in skips), default=None))
@@ -301,8 +327,27 @@ class DockerUpdates(Check):
         except (RegistryError, CheckFailure):  # NotFound (an image that went away) included
             return _Verdict(label, "unknown")
         if newer is not None:
-            return _Verdict(label, "newer", f"{_version_text(ref.tag)} → {_version_text(newer)}", truncated, base_name, pinned, used)
-        return _Verdict(label, "rebuilt" if was_rebuilt else "current", truncated=truncated, base=base_name, pinned=pinned, skips_used=used)
+            return _Verdict(label, "newer", f"{_version_text(ref.tag)} → {_version_text(newer)}", truncated, base_name, pinned, used, is_lts, capped)
+        return _Verdict(label, "rebuilt" if was_rebuilt else "current", "", truncated, base_name, pinned, used, is_lts, capped)
+
+    def _lts_version(
+        self, image: RunningImage, running: ImageRef, checked: ImageRef, tags: list[str], lts_digest: str, registry: RegistryClient
+    ) -> tuple[str | None, bool, frozenset[int]]:
+        """(the newer tag whose digest is `lts`'s, or None; whether the search hit MAX_LTS_HEADS; the `skip` entries that
+        hid it). Newer tags of our form are asked for their digest, newest first."""
+        assert checked.tag is not None
+        parsed = parse_version_tag(checked.tag)
+        assert parsed is not None
+        shape, numbers = parsed
+        candidates = sorted(
+            ((c[1], tag) for tag in tags if (c := parse_version_tag(tag)) is not None and c[0] == shape and c[1] > numbers), reverse=True
+        )
+        for found, tag in candidates[:MAX_LTS_HEADS]:
+            if registry.manifest_digest(checked, tag) != lts_digest:
+                continue
+            hiding = frozenset(i for i in self._skips_for(image, running, checked) if found <= self.skip[i].numbers)
+            return (None if hiding else tag), False, hiding
+        return None, len(candidates) > MAX_LTS_HEADS, frozenset()
 
     def _skips_for(self, image: RunningImage, running: ImageRef, checked: ImageRef) -> list[int]:
         """The active `skip` entries (by position) that name this image, or for an image built here its base."""
@@ -330,12 +375,13 @@ def _names(verdicts: list[_Verdict]) -> str:
     shown = []
     for v in sorted(verdicts, key=lambda v: v.name)[:MAX_NAMES]:
         pin = ", pinned" if v.pinned else ""
+        lts = "LTS " if v.lts else ""
         if v.base and v.state == "newer":
-            shown.append(f"{v.name} (base {v.base.rsplit(':', 1)[0]} {v.detail})")
+            shown.append(f"{v.name} (base {v.base.rsplit(':', 1)[0]} {lts}{v.detail})")
         elif v.base and v.state == "rebuilt":
             shown.append(f"{v.name} (base {v.base} rebuilt{pin}, rebuild)")
         elif v.state == "newer":
-            shown.append(f"{v.name} {v.detail}")
+            shown.append(f"{v.name} {lts}{v.detail}")
         elif v.state == "rebuilt":
             shown.append(f"{v.name} (rebuilt{pin})")
         else:

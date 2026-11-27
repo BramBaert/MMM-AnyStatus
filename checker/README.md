@@ -296,7 +296,10 @@ with `uv add "mmm-anystatus-checker[postgres]"` or `[mysql]` for those databases
   the local image's `RepoDigests` (multi-arch images: the index digest on both sides). *Newer version*: a higher tag
   with the same shape (`1.27.3-alpine` → `1.27.4-alpine`; not `1.27.4`, not `1.27.4-perl`): `versions = "major"`
   (default) any newer one, `"minor"` within the same major, `"none"` only the digest. `latest` and other tags that
-  aren't versions are checked by digest only. **A version you decided not to take:** `skip = [{ image = "mariadb",
+  aren't versions are checked by digest only. **`lts = ["mariadb"]`**: for those images a newer version is reported
+  only when the repository's `lts` tag (read as a pointer, never run) points at a newer tag of your form ("mariadb LTS
+  12.3 → 13.3"), not for every rolling release; no `lts` tag makes the image unknown ("mariadb: no lts tag");
+  `versions` doesn't apply to them. **A version you decided not to take:** `skip = [{ image = "mariadb",
   version = "11.8", until = 2027-03-01, why = "stay on the 11.4 LTS" }]` hides that version and older ones until the
   date (`until = 0`: without end, on purpose); a newer one (`11.9`) shows again. The summary lists the skips that hid
   something, and the ones that hid nothing ("remove it"); a rebuild of your own tag is never hidden. **Pinned by

@@ -577,3 +577,73 @@ def test_warn_can_be_raised_and_a_missing_credential_variable_is_unknown(tmp_pat
     spec = build(tmp_path, docker, 'registry_auth_env = { "ghcr.io" = "NOT_SET" }')
     outcome = execute(spec)
     assert isinstance(outcome, Failure) and outcome.summary == "environment variable NOT_SET not set"
+
+
+# --- lts
+
+
+def lts_setup(docker: FakeDocker, reg: FakeRegistry, lts_is: str | None, tags: list[str]) -> None:
+    """Running acme/mariadb:12.3; `lts_is` is the tag the `lts` tag has the digest of (None: no lts tag)."""
+    add(docker, reg, "db", "acme/mariadb", "12.3", digest("db-12.3"))
+    for tag in tags:
+        reg.add("acme/mariadb", tag, manifest=digest(f"db-{tag}"))
+    if lts_is is not None:
+        reg.add("acme/mariadb", "lts", manifest=digest(f"db-{lts_is}"))
+    reg.tags = {"acme/mariadb": [*tags, *(["lts"] if lts_is else [])]}
+
+
+LTS = 'lts = ["mariadb"]'
+
+
+def test_lts_that_is_ours_is_current(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, "12.3", ["12.3", "13.0"])
+    _, core = run(build(tmp_path, docker, LTS))
+    assert (core.level, core.summary) == ("ok", "all 1 image up to date")
+
+
+def test_a_newer_lts_is_reported_as_lts(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, "13.3", ["12.3", "13.0", "13.3", "13.4"])
+    _, core = run(build(tmp_path, docker, LTS))
+    assert (core.level, core.summary) == ("warn", "1 image: mariadb LTS 12.3 → 13.3")
+    assert ("HEAD", "/v2/acme/mariadb/manifests/lts") in reg.requests
+
+
+def test_newer_rolling_versions_are_not_reported_when_lts_is_ours(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, "12.3", ["12.3", "12.4", "13.0", "13.1"])
+    assert run(build(tmp_path, docker, LTS))[1].summary == "all 1 image up to date"
+    assert run(build(tmp_path, docker))[1].summary == "1 image: mariadb 12.3 → 13.1"  # without lts
+
+
+def test_no_lts_tag_is_unknown_with_a_note(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, None, ["12.3", "13.0"])
+    _, core = run(build(tmp_path, docker, LTS))
+    assert core.summary == "no images to check\nmariadb: no lts tag"
+
+
+def test_an_image_in_ignore_and_lts_is_a_config_error(tmp_path: Path) -> None:
+    text = '[[check]]\nid = "u"\ntype = "docker_updates"\ndocker = "tcp://localhost:2375"\nignore = ["MariaDB"]\nlts = ["mariadb"]\n'
+    with pytest.raises(ConfigError) as err:
+        parse(text, tmp_path)
+    assert "'mariadb' is in both 'ignore' and 'lts'" in "; ".join(err.value.problems)
+
+
+def test_skip_hides_an_lts_version(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, "13.3", ["12.3", "13.3"])
+    _, core = run(build(tmp_path, docker, LTS + '\nskip = [{ image = "mariadb", version = "13.3", until = 0, why = "later" }]'))
+    assert core.summary == "all 1 image up to date\nskipped: mariadb 13.3 without end"
+
+
+def test_a_rebuilt_tag_with_lts_current_is_rebuilt(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    lts_setup(docker, reg, "12.3", ["12.3", "13.0"])
+    reg.add("acme/mariadb", "12.3", manifest=digest("db-12.3-rebuilt"))
+    reg.add("acme/mariadb", "lts", manifest=digest("db-12.3-rebuilt"))
+    assert run(build(tmp_path, docker, LTS))[1].summary == "1 image: mariadb (rebuilt)"
+
+
+def test_the_lts_search_is_capped(tmp_path: Path, docker: FakeDocker, reg: FakeRegistry) -> None:
+    tags = ["12.3", *(f"13.{n}" for n in range(15))]
+    lts_setup(docker, reg, "12.3", tags)
+    reg.add("acme/mariadb", "lts", manifest=digest("db-elsewhere"))
+    _, core = run(build(tmp_path, docker, LTS))
+    assert core.summary == "all 1 image up to date\nlts search cut after 10 tags"
+    assert sum(p.startswith("/v2/acme/mariadb/manifests/13.") for m, p in reg.requests if m == "HEAD") == 10

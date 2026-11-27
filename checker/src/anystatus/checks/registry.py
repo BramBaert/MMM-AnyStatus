@@ -57,6 +57,10 @@ class RegistryError(Exception):
         self.detail = detail
 
 
+class TagNotFound(RegistryError):
+    """The registry answered 404 for a tag: it doesn't exist there (an error of the config, not of the registry)."""
+
+
 @dataclass(frozen=True)
 class ImageRef:
     registry: str  # the host (with a port if there is one) that serves the API; Docker Hub is registry-1.docker.io
@@ -172,7 +176,7 @@ class RegistryClient:
         path = f"/v2/{ref.repository}/manifests/{quote(target, safe=':')}"
         status, headers, _ = self._request("HEAD", ref, path, MANIFEST_ACCEPT)
         if status == 404:
-            raise RegistryError("tag not found in the registry")
+            raise TagNotFound("tag not found in the registry")
         if status != 200:
             raise RegistryError(f"registry answered HTTP {status}")
         digest = headers.get("docker-content-digest", "")

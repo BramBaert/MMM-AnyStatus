@@ -568,6 +568,7 @@ interval = "1d"
 show_after = { unknown = "3d" }   # a registry that is down for a day or two doesn't turn the card grey
 versions = "major"            # any newer version (default); "minor": within the same major; "none": rebuilds only
 ignore = ["postgres"]         # images to skip
+lts = ["mariadb"]             # images whose newer version is the one their `lts` tag points at
 skip = [                      # a newer version you decided not to take (yet)
     { image = "mariadb", version = "11.8", until = 2027-03-01, why = "stay on the 11.4 LTS until 11.8 is tested" },
 ]
@@ -582,6 +583,14 @@ Per image of a running container:
   tags that read as versions count; `latest` is covered by the digest. **The default is every newer version**
   (`"major"`): the point of the check is to hear that a newer one exists, whether or not the tag floats on patches.
   An exact tag (`1.13.2`) is told about `1.13.3` too.
+- **`lts`: a newer version only when the project's LTS moves past yours.** For the images named (as in `ignore`), the
+  newer-version part is replaced: the repository's `lts` tag is only a pointer (read with a `HEAD`), not the tag you run
+  (it would bring a new major unannounced). Say you run `mariadb:12.3` while `13.0` is a short-lived rolling release:
+  `lts` still points at `12.3`, so nothing is reported. When it moves to a newer tag of your form, the check finds that
+  tag (the newer tags of the same form, newest first, at most 10 `HEAD`s, the summary says if that wasn't enough) and
+  reports "mariadb LTS 12.3 → 13.3". Rebuilds of your own tag are reported as always, and `skip` works as for any image.
+  A repository without an `lts` tag makes the image `unknown`, with the note "mariadb: no lts tag", so a wrong config
+  is seen. `versions` doesn't apply to these images; an image in both `ignore` and `lts` is a config error.
 - **`skip`: a newer version not taken, on purpose.** Each entry names an image (as `ignore` does: by repository or
   short name, or for an image built here its base's) and a version (`"11.8"`, written as the summary shows it). That
   version and every older one are not reported for that image; a version newer than it is (`11.9`), with the summary
