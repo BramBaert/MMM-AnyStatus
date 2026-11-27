@@ -302,3 +302,10 @@ Not planned yet; how they play out in practice decides their priority.
 
 - **Seen and accepted, with an end date** (Bram, 2026-11-12): built, as `accept` in `image_vulns`; see
   [checker.md](checker.md#image_vulns).
+
+- **A stale tag: an image whose tag stopped being rebuilt** (Bram, 2026-11-27). `docker_updates` hears of a newer
+  build of the running tag, and of a newer version, but not of a tag that went quiet: a minor version upstream no
+  longer maintains (`mariadb:11.4` after its end of life, a `6.2` once `6.3` is out), or an LTS that silently stopped
+  getting fixes. Idea: warn when the running tag's newest build is older than a limit (e.g. 90 days) while the
+  repository still publishes other tags. **TODO:** where the build date comes from (the image config's `created`, one
+  more registry read per image), the default limit, and whether it is a level of its own or part of the summary.

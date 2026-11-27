@@ -21,7 +21,7 @@ jobs:
         working-directory: checker
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.0  # setup-uv publishes no major tag (no v10), only full versions
       - run: uv sync --all-extras  # the mqtt tests need paho-mqtt; mypy checks the database drivers' code too
       - run: uv run python --version  # shows the Python the steps below really use
       - run: uv run ruff check
